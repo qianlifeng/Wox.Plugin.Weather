@@ -1,0 +1,218 @@
+{
+  "Id": "7c1a0e4e-6b2d-4f5a-9c31-2a8e5d0b7f14",
+  "Name": "i18n:plugin_name",
+  "Author": "qianlifeng",
+  "Version": "2.0.0",
+  "MinWoxVersion": "2.5.2",
+  "Description": "i18n:plugin_description",
+  "Icon": "relative:images/app.svg",
+  "TriggerKeywords": [
+    "weather",
+    "wt"
+  ],
+  "Runtime": "WASM",
+  "Website": "https://github.com/qianlifeng/Wox.Plugin.Weather",
+  "Entry": "wox_plugin_weather.wasm",
+  "SupportedOS": [
+    "windows",
+    "linux",
+    "darwin"
+  ],
+  "Lifecycle": {
+    "Mode": "on_demand"
+  },
+  "Permissions": {
+    "Network": [
+      "wttr.in"
+    ],
+    "Capabilities": [
+      "open_url",
+      "clipboard_write",
+      "plugin_tools"
+    ]
+  },
+  "Features": [
+    {
+      "Name": "debounce",
+      "Params": {
+        "IntervalMs": 350
+      }
+    }
+  ],
+  "SettingDefinitions": [
+    {
+      "Type": "select",
+      "Value": {
+        "Key": "unit",
+        "Label": "i18n:setting_unit",
+        "Tooltip": "i18n:setting_unit_tip",
+        "DefaultValue": "celsius",
+        "Options": [
+          {
+            "Label": "i18n:unit_celsius",
+            "Value": "celsius"
+          },
+          {
+            "Label": "i18n:unit_fahrenheit",
+            "Value": "fahrenheit"
+          }
+        ]
+      },
+      "IsPlatformSpecific": false
+    }
+  ],
+  "PluginTools": [
+    {
+      "Name": "get_weather",
+      "Description": "i18n:tool_get_weather",
+      "InputSchema": {
+        "type": "object",
+        "properties": {
+          "location": {
+            "type": "string",
+            "description": "City, region, or airport code. Omit to use the network location."
+          }
+        },
+        "additionalProperties": false
+      },
+      "OutputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "region": {
+            "type": "string"
+          },
+          "country": {
+            "type": "string"
+          },
+          "latitude": {
+            "type": "number"
+          },
+          "longitude": {
+            "type": "number"
+          },
+          "current": {
+            "type": "object"
+          },
+          "days": {
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "current",
+          "days"
+        ]
+      },
+      "Annotations": {
+        "ReadOnly": true,
+        "Destructive": false,
+        "Idempotent": true,
+        "RequiresUI": false
+      },
+      "Handler": "get_weather"
+    }
+  ],
+  "I18n": {
+    "en_US": {
+      "plugin_name": "Weather",
+      "plugin_description": "Current weather and the next few days from wttr.in. An empty query uses your network location.",
+      "setting_unit": "Temperature unit",
+      "setting_unit_tip": "Choose Celsius or Fahrenheit. Wind uses km/h with Celsius and mph with Fahrenheit.\n\n1. Type weather to use your current network location\n2. Type weather Beijing or weather London to choose a place\n3. The first row is the current weather. The following rows are the next few days",
+      "unit_celsius": "Celsius (°C)",
+      "unit_fahrenheit": "Fahrenheit (°F)",
+      "action_copy": "Copy",
+      "action_open": "Open wttr.in",
+      "group_now": "Now",
+      "group_forecast": "Forecast",
+      "not_found_title": "Location not found",
+      "not_found_subtitle": "Try a city, region, or airport code",
+      "error_title": "Weather is unavailable",
+      "error_subtitle": "Check the network, or type a city name",
+      "notify_copied": "Copied",
+      "notify_copy_failed": "Could not copy",
+      "notify_open_failed": "Could not open wttr.in",
+      "today": "Today",
+      "feels": "Feels {temp}",
+      "rain": "Rain {n}%",
+      "snow": "Snow {n}%",
+      "humidity_name": "Humidity",
+      "date_locale": "en",
+      "weekday_0": "Sun",
+      "weekday_1": "Mon",
+      "weekday_2": "Tue",
+      "weekday_3": "Wed",
+      "weekday_4": "Thu",
+      "weekday_5": "Fri",
+      "weekday_6": "Sat",
+      "wind_N": "N",
+      "wind_NNE": "NNE",
+      "wind_NE": "NE",
+      "wind_ENE": "ENE",
+      "wind_E": "E",
+      "wind_ESE": "ESE",
+      "wind_SE": "SE",
+      "wind_SSE": "SSE",
+      "wind_S": "S",
+      "wind_SSW": "SSW",
+      "wind_SW": "SW",
+      "wind_WSW": "WSW",
+      "wind_W": "W",
+      "wind_WNW": "WNW",
+      "wind_NW": "NW",
+      "wind_NNW": "NNW",
+      "tool_get_weather": "Get the current weather and the next few days. Omit location to use the network location."
+    },
+    "zh_CN": {
+      "plugin_name": "天气",
+      "plugin_description": "用 wttr.in 查看当前天气和未来几天。不写地点时按网络位置查询。",
+      "setting_unit": "温度单位",
+      "setting_unit_tip": "选择摄氏度或华氏度。摄氏度搭配 km/h，华氏度搭配 mph。\n\n1. 输入 weather，按当前网络位置查询\n2. 输入 weather 北京 或 weather London 查询指定地点\n3. 第一行是当前天气，后面几行是未来几天",
+      "unit_celsius": "摄氏度（°C）",
+      "unit_fahrenheit": "华氏度（°F）",
+      "action_copy": "复制",
+      "action_open": "打开 wttr.in",
+      "group_now": "现在",
+      "group_forecast": "预报",
+      "not_found_title": "没有找到这个地点",
+      "not_found_subtitle": "试试城市、地区或机场代码",
+      "error_title": "暂时查不到天气",
+      "error_subtitle": "检查网络，或直接输入城市名",
+      "notify_copied": "已复制",
+      "notify_copy_failed": "复制失败",
+      "notify_open_failed": "无法打开 wttr.in",
+      "today": "今天",
+      "feels": "体感 {temp}",
+      "rain": "降水 {n}%",
+      "snow": "降雪 {n}%",
+      "humidity_name": "湿度",
+      "date_locale": "zh-CN",
+      "weekday_0": "周日",
+      "weekday_1": "周一",
+      "weekday_2": "周二",
+      "weekday_3": "周三",
+      "weekday_4": "周四",
+      "weekday_5": "周五",
+      "weekday_6": "周六",
+      "wind_N": "北",
+      "wind_NNE": "东北偏北",
+      "wind_NE": "东北",
+      "wind_ENE": "东北偏东",
+      "wind_E": "东",
+      "wind_ESE": "东南偏东",
+      "wind_SE": "东南",
+      "wind_SSE": "东南偏南",
+      "wind_S": "南",
+      "wind_SSW": "西南偏南",
+      "wind_SW": "西南",
+      "wind_WSW": "西南偏西",
+      "wind_W": "西",
+      "wind_WNW": "西北偏西",
+      "wind_NW": "西北",
+      "wind_NNW": "西北偏北",
+      "tool_get_weather": "查询某地的当前天气和未来几天。不填地点时使用网络位置。"
+    }
+  }
+}
