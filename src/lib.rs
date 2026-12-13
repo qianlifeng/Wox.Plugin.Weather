@@ -1,16 +1,19 @@
 mod data;
+mod icons;
+mod widget;
 
 use data::*;
+use icons::icon_svg;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 use wox_plugin::{
-    export_wox_plugin, Context, CopyParams, HttpFetchOption, InitParams, InvokePluginToolHandlerOption,
-    InvokePluginToolHandlerResult, OpenUrlOption, PluginResult, Query, QueryResponse, QueryResult,
-    QueryResultRestore, QueryResultTail, ReadCacheOption, RestoreQueryResultRequest,
-    ShowToastMsgOption, WoxApi, WoxImage, WoxPlugin, WriteCacheOption,
+    export_wox_plugin, Context, CopyParams, HttpFetchOption, HttpFetchResult, InitParams,
+    InvokePluginToolHandlerOption, InvokePluginToolHandlerResult, OpenUrlOption, PluginResult,
+    Query, QueryResponse, QueryResult, QueryResultRestore, QueryResultTail, ReadCacheOption,
+    RestoreQueryResultRequest, ShowToastMsgOption, WoxApi, WoxImage, WoxPlugin, WriteCacheOption,
 };
 
 const CACHE_TTL_MS: i64 = 10 * 60 * 1000;
@@ -191,6 +194,17 @@ fn build_wttr_url(location: &str, lang: &str) -> String {
     format!("https://wttr.in{route}?format=j1&lang={}", encode_component(lang))
 }
 
+fn report_key(location: &str, lang: &str) -> String {
+    let key = format!("{lang}\n{}", location.trim().to_lowercase());
+    format!("wttr-{:016x}", fnv1a(&key))
+}
+
+fn report_request(location: &str, lang: &str) -> HttpFetchOption {
+    HttpFetchOption::new(build_wttr_url(location, lang))
+        .header("User-Agent", "curl/8.7.1")
+        .header("Accept", "application/json")
+}
+
 // ---------------------------------------------------------------------------
 // JSON parsing
 // ---------------------------------------------------------------------------
@@ -346,35 +360,6 @@ fn parse_wttr_response(status: i64, body: &str) -> Result<Report, WeatherError> 
 // Formatting
 // ---------------------------------------------------------------------------
 
-fn weather_family(code: &str) -> &'static str {
-    let number: u32 = code.trim().parse().unwrap_or(0);
-    match number {
-        113 => "sun",
-        116 => "partly",
-        119 | 122 => "cloud",
-        143 | 149 | 248 | 260 => "fog",
-        179 | 227 | 230 | 323 | 326 | 329 | 332 | 335 | 338 | 350 | 368 | 371 | 374 | 377 | 392 | 395 => {
-            "snow"
-        }
-        200 | 386 | 389 => "storm",
-        176 | 182 | 185 | 263 | 266 | 281 | 284 | 293 | 296 | 299 | 302 | 305 | 308 | 311 | 314 | 317
-        | 320 | 353 | 356 | 359 | 362 | 365 => "rain",
-        _ => "cloud",
-    }
-}
-
-fn icon_svg(code: &str) -> &'static str {
-    match weather_family(code) {
-        "sun" => ICON_SUN,
-        "partly" => ICON_PARTLY,
-        "fog" => ICON_FOG,
-        "rain" => ICON_RAIN,
-        "snow" => ICON_SNOW,
-        "storm" => ICON_STORM,
-        _ => ICON_CLOUD,
-    }
-}
-
 /// Localized condition name, falling back to wttr.in's own translation then English.
 fn condition_label(point: &Point, zh: bool) -> String {
     if let Ok(code) = point.code.parse::<u32>() {
@@ -397,10 +382,25 @@ fn condition_label(point: &Point, zh: bool) -> String {
 }
 
 fn format_temp(celsius: Option<f64>, fahrenheit: Option<f64>, use_f: bool) -> String {
-    match if use_f { fahrenheit } else { celsius } {
+    // A valid report may contain only one unit. Keep the primary widget reading usable.
+    let value = if use_f {
+        fahrenheit.or_else(|| celsius.map(|c| c * 1.8 + 32.0))
+    } else {
+        celsius.or_else(|| fahrenheit.map(|f| (f - 32.0) / 1.8))
+    };
+    match value {
         Some(v) => format!("{}{}", js_round(v), if use_f { "°F" } else { "°C" }),
         None => String::new(),
     }
+}
+
+/// Omit the complete label when the source has no apparent temperature.
+fn format_feels(current: &Current, use_f: bool, labels: &Labels) -> String {
+    let feels = format_temp(current.feels_c, current.feels_f, use_f);
+    if feels.is_empty() {
+        return String::new();
+    }
+    fill(labels.get("feels"), &[("temp", feels)])
 }
 
 fn format_range(day: &Day, use_f: bool) -> String {
@@ -444,8 +444,8 @@ fn place_key(report: &Report) -> String {
     }
 }
 
-fn display_title(report: &Report) -> String {
-    let requested = report.requested.trim();
+fn display_title(report: &Report, requested: &str) -> String {
+    let requested = requested.trim();
     if !requested.is_empty() {
         return requested.to_string();
     }
@@ -501,30 +501,46 @@ fn weekday_of(year: i64, month: i64, day: i64) -> usize {
     (days_from_civil(year, month, day) + 4).rem_euclid(7) as usize
 }
 
-/// Formats "Today · Mon, Jan 5" (en) or "今天 · 1月5日 周一" (zh).
-fn day_title(date: &str, labels: &Labels, index: usize) -> String {
+/// Use the forecast's local calendar date even when the user's timezone differs.
+fn forecast_date<'a>(date: &str, labels: &'a Labels) -> Option<(i64, i64, &'a str)> {
     let parts: Vec<i64> = date
         .split('-')
         .map(|p| p.trim().parse::<i64>().unwrap_or(0))
         .collect();
-    if parts.len() < 3 || parts.iter().any(|p| *p == 0) || !(1..=12).contains(&parts[1]) {
-        return date.to_string();
+    if parts.len() < 3 || parts.contains(&0) || !(1..=12).contains(&parts[1]) {
+        return None;
     }
     let weekday = weekday_of(parts[0], parts[1], parts[2]);
     let week = labels.get(&format!("weekday_{weekday}"));
+    Some((parts[1], parts[2], week))
+}
+
+/// Formats "Today · Mon, Jan 5" (en) or "今天 · 1月5日 周一" (zh).
+fn day_title(date: &str, labels: &Labels, index: usize) -> String {
+    let Some((month, day, week)) = forecast_date(date, labels) else {
+        return date.to_string();
+    };
     let main = if labels.locale() == "zh-CN" {
         format!(
             "{}月{}日{}",
-            parts[1],
-            parts[2],
-            if week.is_empty() { String::new() } else { format!(" {week}") }
+            month,
+            day,
+            if week.is_empty() {
+                String::new()
+            } else {
+                format!(" {week}")
+            }
         )
     } else {
         format!(
             "{}{} {}",
-            if week.is_empty() { String::new() } else { format!("{week}, ") },
-            MONTHS_EN[(parts[1] - 1) as usize],
-            parts[2]
+            if week.is_empty() {
+                String::new()
+            } else {
+                format!("{week}, ")
+            },
+            MONTHS_EN[(month - 1) as usize],
+            day
         )
     };
     if index == 0 && !labels.get("today").is_empty() {
@@ -586,16 +602,11 @@ struct RowSpec {
 fn build_rows(report: &Report, labels: &Labels, use_f: bool) -> Vec<RowSpec> {
     let zh = labels.is_zh();
     let key = place_key(report);
-    let title = display_title(report);
+    let title = display_title(report, &report.requested);
     let condition = condition_label(&report.current.point, zh);
     let detail = place_detail(report);
     let temp = format_temp(report.current.temp_c, report.current.temp_f, use_f);
-    let feels = format_temp(report.current.feels_c, report.current.feels_f, use_f);
-    let feels_text = if feels.is_empty() {
-        String::new()
-    } else {
-        fill(labels.get("feels"), &[("temp", feels.clone())])
-    };
+    let feels_text = format_feels(&report.current, use_f, labels);
     let wind = format_wind(&report.current, use_f, labels);
     let humidity = report
         .current
@@ -746,7 +757,7 @@ fn row_to_result(ctx: &Context, api: &WoxApi, row: RowSpec) -> QueryResult {
 fn message_result(title: &str, subtitle: &str) -> QueryResult {
     QueryResult::new(title)
         .with_subtitle(subtitle)
-        .with_icon(WoxImage::svg(ICON_CLOUD))
+        .with_icon(WoxImage::svg(icon_svg("")))
         .with_score(1)
 }
 
@@ -819,41 +830,34 @@ impl WeatherPlugin {
         labels
     }
 
-    /// Serves a recent response from memory or the plugin cache before fetching wttr.in.
-    fn load_report(
+    /// Keep the original fetch time across plugin restarts for both expiry and widget age.
+    fn cached_report(&mut self, ctx: &Context, api: &WoxApi, key: &str) -> Option<(i64, Report)> {
+        let now = now_ms();
+        if let Some(saved) = self.memory.get(key) {
+            if now - saved.0 < CACHE_TTL_MS {
+                return Some(saved.clone());
+            }
+        }
+        let stored = api.read_cache(ctx, ReadCacheOption::new(key));
+        if !stored.success || !stored.found {
+            return None;
+        }
+        let saved: (i64, Report) = serde_json::from_str(&stored.data).ok()?;
+        if now - saved.0 >= CACHE_TTL_MS {
+            return None;
+        }
+        self.memory.insert(key.to_owned(), saved.clone());
+        Some(saved)
+    }
+
+    /// Only successful responses replace the last report shared by queries, tools and widgets.
+    fn store_response(
         &mut self,
         ctx: &Context,
         api: &WoxApi,
-        location: &str,
-        lang: &str,
-    ) -> Result<Report, WeatherError> {
-        let requested = location.trim().to_string();
-        let key = format!("{lang}\n{}", requested.to_lowercase());
-        if let Some((at, report)) = self.memory.get_mut(&key) {
-            if now_ms() - *at <= CACHE_TTL_MS {
-                report.requested = requested;
-                return Ok(report.clone());
-            }
-        }
-        let cache_key = format!("wttr-{:016x}", fnv1a(&key));
-        let stored = api.read_cache(ctx, ReadCacheOption::new(cache_key.clone()));
-        if stored.success && stored.found {
-            if let Ok(saved) = serde_json::from_str::<(i64, Report)>(&stored.data) {
-                if now_ms() - saved.0 <= CACHE_TTL_MS {
-                    let mut report = saved.1;
-                    report.requested = requested;
-                    self.memory.insert(key, (now_ms(), report.clone()));
-                    return Ok(report);
-                }
-            }
-        }
-        let resp = api.http_fetch(
-            ctx,
-            HttpFetchOption::new(build_wttr_url(location, lang))
-                .header("User-Agent", "curl/8.7.1")
-                .header("Accept", "application/json")
-                .timeout_ms(10_000),
-        );
+        key: &str,
+        resp: HttpFetchResult,
+    ) -> Result<(i64, Report), WeatherError> {
         if !resp.success {
             return Err(WeatherError::Unavailable(if resp.err_msg.is_empty() {
                 "network".to_string()
@@ -861,13 +865,32 @@ impl WeatherPlugin {
                 resp.err_msg
             }));
         }
-        let mut report = parse_wttr_response(resp.status_code as i64, &resp.body)?;
-        report.requested = requested;
-        let at = now_ms();
-        self.memory.insert(key, (at, report.clone()));
-        if let Ok(data) = serde_json::to_string(&(at, &report)) {
-            let _ = api.write_cache(ctx, WriteCacheOption::new(cache_key, data));
+        let report = parse_wttr_response(resp.status_code as i64, &resp.body)?;
+        let saved = (now_ms(), report);
+        self.memory.insert(key.to_owned(), saved.clone());
+        if let Ok(data) = serde_json::to_string(&saved) {
+            let _ = api.write_cache(ctx, WriteCacheOption::new(key, data));
         }
+        Ok(saved)
+    }
+
+    /// The same cached place may be requested with different spelling or capitalization.
+    fn load_report(
+        &mut self,
+        ctx: &Context,
+        api: &WoxApi,
+        location: &str,
+        lang: &str,
+    ) -> Result<Report, WeatherError> {
+        let key = report_key(location, lang);
+        let (_, mut report) = match self.cached_report(ctx, api, &key) {
+            Some(saved) => saved,
+            None => {
+                let resp = api.http_fetch(ctx, report_request(location, lang).timeout_ms(10_000));
+                self.store_response(ctx, api, &key, resp)?
+            }
+        };
+        report.requested = location.trim().to_owned();
         Ok(report)
     }
 }
@@ -907,6 +930,29 @@ impl WoxPlugin for WeatherPlugin {
             }
         };
         Ok(QueryResponse::from_results(results))
+    }
+
+    fn get_widget_snapshots(
+        &mut self,
+        ctx: &Context,
+        api: &WoxApi,
+        option: wox_plugin::GetWidgetSnapshotsOption,
+    ) -> PluginResult<wox_plugin::GetWidgetSnapshotsResult> {
+        Ok(widget::snapshots(self, ctx, api, option))
+    }
+
+    fn run_widget_action(
+        &mut self,
+        ctx: &Context,
+        api: &WoxApi,
+        option: wox_plugin::RunWidgetActionOption,
+    ) -> PluginResult<wox_plugin::RunWidgetActionResult> {
+        let query = widget::action_query(&option);
+        let success = query.is_some();
+        if let Some(query) = query {
+            api.change_query(ctx, query);
+        }
+        Ok(wox_plugin::RunWidgetActionResult { success })
     }
 
     fn restore_query_result(
@@ -985,7 +1031,7 @@ mod tests {
          "hourly":[{"time":"900","chanceofrain":"20","chanceofsnow":"30","weatherCode":"326","weatherDesc":[{"value":"Light snow"}]}]}
       ]}"#;
 
-    fn sample() -> Report {
+    pub(super) fn sample() -> Report {
         parse_wttr_response(200, SAMPLE).expect("sample parses")
     }
 
@@ -1019,12 +1065,7 @@ mod tests {
     }
 
     #[test]
-    fn maps_families_and_conditions() {
-        assert_eq!(weather_family("113"), "sun");
-        assert_eq!(weather_family("389"), "storm");
-        assert_eq!(weather_family("338"), "snow");
-        assert_eq!(weather_family("302"), "rain");
-        assert_eq!(weather_family("999"), "cloud");
+    fn localizes_conditions() {
         let p = Point { code: "296".into(), english: "Light rain".into(), ..Default::default() };
         assert_eq!(condition_label(&p, true), "小雨");
         let unknown = Point {

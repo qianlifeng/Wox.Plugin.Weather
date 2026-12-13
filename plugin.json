@@ -2,7 +2,7 @@
   "Id": "7c1a0e4e-6b2d-4f5a-9c31-2a8e5d0b7f14",
   "Name": "i18n:plugin_name",
   "Author": "qianlifeng",
-  "Version": "2.0.0",
+  "Version": "2.1.0",
   "MinWoxVersion": "2.5.2",
   "Description": "i18n:plugin_description",
   "Icon": "relative:images/app.svg",
@@ -21,6 +21,30 @@
   "Lifecycle": {
     "Mode": "on_demand"
   },
+  "Widgets": [
+    {
+      "Id": "weather",
+      "Name": "i18n:widget_name",
+      "Description": "i18n:widget_description",
+      "Template": "stats",
+      "RefreshIntervalSeconds": 600,
+      "PreviewMetrics": [
+        { "Value": "21°C", "Label": "i18n:group_now" },
+        { "Value": "14–22°", "Label": "i18n:today" }
+      ],
+      "SettingDefinitions": [
+        {
+          "Type": "textbox",
+          "Value": {
+            "Key": "location",
+            "Label": "i18n:widget_location",
+            "Tooltip": "i18n:widget_location_tip",
+            "DefaultValue": ""
+          }
+        }
+      ]
+    }
+  ],
   "Permissions": {
     "Network": [
       "wttr.in"
@@ -118,6 +142,11 @@
   "I18n": {
     "en_US": {
       "plugin_name": "Weather",
+      "widget_name": "Weather and forecast",
+      "widget_description": "Current conditions and daily temperatures for a location.",
+      "widget_location": "Location",
+      "widget_location_tip": "Enter a city, region or airport code. Leave blank to use your network location.",
+      "widget_view_forecast": "View forecast",
       "plugin_description": "Current weather and the next few days from wttr.in. An empty query uses your network location.",
       "setting_unit": "Temperature unit",
       "setting_unit_tip": "Choose Celsius or Fahrenheit. Wind uses km/h with Celsius and mph with Fahrenheit.\n\n1. Type weather to use your current network location\n2. Type weather Beijing or weather London to choose a place\n3. The first row is the current weather. The following rows are the next few days",
@@ -167,6 +196,11 @@
     },
     "zh_CN": {
       "plugin_name": "天气",
+      "widget_name": "实时天气与预报",
+      "widget_description": "查看指定地点的当前天气和未来几天的气温。",
+      "widget_location": "地点",
+      "widget_location_tip": "输入城市、地区或机场代码。留空时按网络位置查询。",
+      "widget_view_forecast": "查看天气预报",
       "plugin_description": "用 wttr.in 查看当前天气和未来几天。不写地点时按网络位置查询。",
       "setting_unit": "温度单位",
       "setting_unit_tip": "选择摄氏度或华氏度。摄氏度搭配 km/h，华氏度搭配 mph。\n\n1. 输入 weather，按当前网络位置查询\n2. 输入 weather 北京 或 weather London 查询指定地点\n3. 第一行是当前天气，后面几行是未来几天",
